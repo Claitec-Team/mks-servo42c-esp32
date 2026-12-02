@@ -93,6 +93,7 @@ parse them.
 | Command | Purpose |
 | ------- | ------- |
 | `help` / `info` / `status` / `net` | command list, local geometry, full readback, network state |
+| `wifi [list\|add\|forget\|clear\|scan\|reconnect] [arg]` | the stored WiFi networks — [see below](#remote-control-over-wifi) |
 | `read <encoder\|angle\|error\|pulses\|en\|protect>` | one field |
 | `angle` | shortcut for `read angle` — current position in degrees |
 | `enable [0\|1]` / `disable` / `stop` | motor power and stopping |
@@ -366,8 +367,77 @@ duration and there is nothing useful to interrupt.
 
 ## Remote control over WiFi
 
-Credentials come from the environment at build time, so they never enter the
-repository:
+The device keeps a list of up to eight networks in its own flash and joins
+whichever one it can see, so the same firmware follows the machine from the
+workshop to the bench without a rebuild. While the link is down it sweeps the
+band every 15 s (`SERVO_WIFI_RESCAN_SECONDS`), compares what it hears against the
+list, and tries the matches in the order they are stored — so the list is also a
+preference order. Losing an established link puts it straight back into the same
+sweep, which covers a router reboot, a walk out of range and a move from one
+known network to another.
+
+Because networks are found by scanning, a hidden SSID cannot be joined.
+
+### Adding networks from the console
+
+```
+servo> wifi add workshop-2g hunter2trustno1
+.. "workshop-2g" stored, looking for it now
+OK wifi add
+
+servo> wifi list
+wifi      2 of 8 network slot(s) used, tried in this order
+  1 "bench-wifi"  <- connected
+  2 "workshop-2g"
+OK wifi
+
+servo> wifi scan
+.. scanning every channel, this takes a moment
+   -43 dBm  ch 6   WPA2    "bench-wifi"  stored
+   -67 dBm  ch 11  WPA2    "workshop-2g"  stored
+   -74 dBm  ch 11  802.1X  "corp-eap"
+   -78 dBm  ch 1   open    "printer-setup"
+OK wifi scan 4 access point(s)
+```
+
+| | |
+|---|---|
+| `wifi` or `wifi list` | the stored networks, in the order they are tried |
+| `wifi add <ssid> [password]` | store one, or change the password of one already stored, and look for it now. No password means an open network |
+| `wifi forget <ssid\|number>` | remove one, by name or by the number `wifi list` gives it |
+| `wifi clear` | forget all of them |
+| `wifi scan` | what is actually in the air, marking the ones you have stored |
+| `wifi reconnect` | drop the link and pick a network again, e.g. after adding a better one |
+
+Quote anything containing spaces: `wifi add "my network" "my password"`.
+Inside `"double"` quotes a backslash escapes the next character; `'single'`
+quotes are literal throughout.
+
+Passwords are never printed back — `wifi list` only says whether one is set. They
+are stored in plain text in the flash, as with any ESP32 WiFi provisioning.
+
+A board with nothing stored never starts its radio at all, which also keeps the
+RF current spike out of the way on a marginal supply. The first `wifi add` on the
+serial console starts it, along with the TCP console and the OTA receiver — no
+reboot needed.
+
+### Baking networks into the image
+
+To have a freshly flashed board come up on the network by itself, list networks in
+`wifi_networks.conf` at the top of the tree (copy `wifi_networks.conf.example`):
+
+```
+# ssid = password
+workshop-2g = hunter2trustno1
+"Guest Network" = "the password has spaces"
+open-hotspot =
+```
+
+That file is gitignored, so credentials never enter the repository, and
+`scripts/wifi_credentials.py` turns it into `include/wifi_credentials.h`
+(gitignored too) before each build. The `WIFI_CLAITEC_SSID` /
+`WIFI_CLAITEC_PASS` environment variables still work and contribute one more
+network, listed first:
 
 ```sh
 export WIFI_CLAITEC_SSID='your-ssid'
@@ -375,10 +445,18 @@ export WIFI_CLAITEC_PASS='your-password'
 pio run -t upload && pio device monitor
 ```
 
-`scripts/wifi_credentials.py` writes them into `include/wifi_credentials.h`
-(gitignored) before each build. With the variables unset the SSID is empty, the
-radio is never started, and the firmware behaves exactly as it does without
-WiFi — so an unconfigured checkout still builds and runs.
+Networks compiled in this way are a **seed**: the first boot of an image carrying
+them merges them into the stored list, and the stored list is what the firmware
+connects with. The merge is keyed on the contents of the seed rather than on a
+"have I ever seeded" flag, which gives the behaviour you would want at both ends —
+a `wifi forget` of a compiled-in network sticks across reboots, and editing
+`wifi_networks.conf` re-applies it.
+
+With no networks at all — none stored, none compiled in — the firmware behaves
+exactly as it does without WiFi, so an unconfigured checkout still builds and
+runs.
+
+### Connecting
 
 The board answers to `mks-servo42c.local` over mDNS, so on the same LAN as the
 board you can connect by name. mDNS is multicast and does not cross a routed
@@ -390,6 +468,7 @@ servo> net
 wifi      "your-ssid", connected
 address   192.168.1.57 (hostname mks-servo42c)
 tcp       port 3333, 0 client(s)
+stored    2 network(s), 'wifi list' shows them
 OK net
 ```
 
@@ -558,6 +637,12 @@ module, and lowering `SERVO_WIFI_MAX_TX_POWER` in `servo_config.h` to shrink the
 spike. Do **not** disable `CONFIG_ESP_BROWNOUT_DET` to silence it — that lets the
 chip keep running below its safe voltage, which corrupts flash.
 
+To run without WiFi until the supply is sorted out, `wifi clear` on the serial
+console empties the stored list; a board that boots with an empty list never
+starts its radio at all. Clearing is remembered, so reflashing the same image
+does not undo it — the compiled-in networks are only re-applied when
+`wifi_networks.conf` itself changes.
+
 ### Adding another transport
 
 Implement one `write` callback and submit; everything else is inherited:
@@ -706,7 +791,8 @@ platformio.ini              build config: env:esp32dev and env:diag
 partitions.csv              flash layout: two OTA app slots + otadata
 sdkconfig.defaults          ESP-IDF options (4 MB flash, full printf, OTA rollback)
 CMakeLists.txt              IDF project entry point
-scripts/wifi_credentials.py generates wifi_credentials.h from the environment
+wifi_networks.conf          networks baked into the image (gitignored, see .example)
+scripts/wifi_credentials.py turns wifi_networks.conf into wifi_credentials.h
 tools/servoctl              host-side client: history, completion, speed cap, --ota
 include/servo_config.h      wiring, baud, address, motor, wifi and demo settings
 include/mks_servo42c.h      driver API
@@ -716,7 +802,8 @@ src/servo_ctl.c             servo task: owns the handle, queues, pre-emption
 src/console_serial.c        UART0 transport for the command layer
 src/console_tcp.c           TCP transport, up to four concurrent clients
 src/ota_update.c            OTA receiver: pushed firmware to the spare flash slot
-src/wifi_link.c             station setup and reconnection
+src/wifi_link.c             scans for a stored network and joins it, forever
+src/wifi_store.c            the network list in flash (NVS), seeded from the build
 src/diag.c                  link diagnostics (env:diag only)
 src/main.c                  startup: bring up the link, start the transports
 ```

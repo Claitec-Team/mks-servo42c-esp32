@@ -14,6 +14,7 @@
 #include "console_tcp.h"
 #include "servo_config.h"
 #include "wifi_link.h"
+#include "wifi_store.h"
 
 #define CMD_MAX_ARGS 12
 #define CMD_LINE_OUT 256
@@ -1008,21 +1009,221 @@ static void cmd_net(int argc, char **argv, const cmd_sink_t *s)
 {
     (void)argc; (void)argv;
 
-    if (SERVO_WIFI_SSID[0] == '\0') {
-        cmd_printf(s, "wifi      off\r\n");
-        cmd_printf(s, ".. build with WIFI_CLAITEC_SSID and WIFI_CLAITEC_PASS set "
-                      "to enable it\r\n");
+    const size_t stored = wifi_store_count();
+
+    if (stored == 0) {
+        cmd_printf(s, "wifi      off, no networks stored\r\n");
+        cmd_printf(s, ".. 'wifi add <ssid> [password]' stores one and starts "
+                      "the radio\r\n");
         cmd_printf(s, "OK net\r\n");
         return;
     }
 
-    cmd_printf(s, "wifi      \"%s\", %s\r\n", SERVO_WIFI_SSID,
-               wifi_link_is_connected() ? "connected" : "not connected");
+    if (wifi_link_is_connected()) {
+        cmd_printf(s, "wifi      \"%s\", connected\r\n", wifi_link_ssid());
+    } else {
+        cmd_printf(s, "wifi      not connected, sweeping for one of %u stored "
+                      "network(s)\r\n", (unsigned)stored);
+    }
     cmd_printf(s, "address   %s (hostname %s)\r\n",
                wifi_link_ip(), SERVO_WIFI_HOSTNAME);
     cmd_printf(s, "tcp       port %d, %u client(s)\r\n",
                SERVO_TCP_PORT, console_tcp_clients());
+    cmd_printf(s, "stored    %u network(s), 'wifi list' shows them\r\n",
+               (unsigned)stored);
     cmd_printf(s, "OK net\r\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* WiFi networks                                                       */
+/* ------------------------------------------------------------------ */
+
+#define WIFI_SCAN_SHOW     16      /* access points listed by 'wifi scan' */
+#define WIFI_SCAN_WAIT_MS  4000    /* how long to wait on a busy radio */
+
+static void wifi_list(const cmd_sink_t *s)
+{
+    const size_t n = wifi_store_count();
+    if (n == 0) {
+        cmd_printf(s, "wifi      no networks stored\r\n");
+        cmd_printf(s, ".. 'wifi add <ssid> [password]' stores one and starts "
+                      "the radio\r\n");
+        return;
+    }
+
+    cmd_printf(s, "wifi      %u of %u network slot(s) used, tried in this "
+                  "order\r\n", (unsigned)n, WIFI_STORE_MAX_NETWORKS);
+    for (size_t i = 0; i < n; i++) {
+        wifi_net_t net;
+        if (!wifi_store_get(i, &net)) {
+            break;
+        }
+        const bool here = wifi_link_is_connected() &&
+                          strcmp(net.ssid, wifi_link_ssid()) == 0;
+        /* Passwords stay in the device: this list goes out over an
+         * unauthenticated port. */
+        cmd_printf(s, "  %u \"%s\"%s%s\r\n", (unsigned)(i + 1), net.ssid,
+                   net.password[0] == '\0' ? " (open)" : "",
+                   here ? "  <- connected" : "");
+    }
+}
+
+static void wifi_add(int argc, char **argv, const cmd_sink_t *s)
+{
+    if (argc > 4) {
+        cmd_printf(s, "ERR wifi add: too many words. Quote an ssid or password "
+                      "with spaces:\r\n");
+        cmd_printf(s, ".. wifi add \"my network\" \"my password\"\r\n");
+        return;
+    }
+
+    const char *ssid = argv[2];
+    const char *password = (argc > 3) ? argv[3] : "";
+
+    bool replaced = false;
+    esp_err_t err = wifi_store_add(ssid, password, &replaced);
+    if (err == ESP_ERR_INVALID_ARG) {
+        cmd_printf(s, "ERR wifi add: an ssid is 1..%d characters and a password "
+                      "at most %d\r\n", WIFI_SSID_MAX, WIFI_PASS_MAX);
+        return;
+    }
+    if (err == ESP_ERR_NO_MEM) {
+        cmd_printf(s, "ERR wifi add: all %d slots are full, 'wifi forget' one "
+                      "first\r\n", WIFI_STORE_MAX_NETWORKS);
+        return;
+    }
+    if (err != ESP_OK) {
+        report(s, "wifi add", err);
+        return;
+    }
+
+    if (password[0] == '\0') {
+        cmd_printf(s, ".. no password given, so \"%s\" is taken to be open\r\n",
+                   ssid);
+    } else if (strlen(password) < 8) {
+        cmd_printf(s, ".. that password is under 8 characters, which WPA2 "
+                      "cannot be\r\n");
+    }
+    cmd_printf(s, ".. \"%s\" %s, looking for it now\r\n", ssid,
+               replaced ? "updated" : "stored");
+    wifi_link_networks_changed();
+    cmd_printf(s, "OK wifi add\r\n");
+}
+
+static void wifi_forget(int argc, char **argv, const cmd_sink_t *s)
+{
+    (void)argc;
+    const char *ssid = argv[2];
+    wifi_net_t  net;
+    long        index = 0;
+
+    /* A stored SSID wins over a number, so a network really called "2" can
+     * still be forgotten by name. */
+    if (!wifi_store_contains(ssid) && parse_long(ssid, &index) && index >= 1 &&
+        wifi_store_get((size_t)(index - 1), &net)) {
+        ssid = net.ssid;
+    }
+
+    esp_err_t err = wifi_store_forget(ssid);
+    if (err == ESP_ERR_NOT_FOUND) {
+        cmd_printf(s, "ERR wifi forget: no stored network \"%s\"\r\n", ssid);
+        return;
+    }
+    if (err != ESP_OK) {
+        report(s, "wifi forget", err);
+        return;
+    }
+
+    cmd_printf(s, ".. \"%s\" forgotten\r\n", ssid);
+    /* Leaves the network if that is the one we are on, which drops any client
+     * connected through it. */
+    wifi_link_networks_changed();
+    cmd_printf(s, "OK wifi forget\r\n");
+}
+
+static void wifi_scan(const cmd_sink_t *s)
+{
+    /* Static, not on the stack: this runs on the servo task, which is the only
+     * task that dispatches commands, and 16 records is most of a kilobyte. */
+    static wifi_link_ap_t aps[WIFI_SCAN_SHOW];
+    size_t n = 0;
+
+    cmd_printf(s, ".. scanning every channel, this takes a moment\r\n");
+    esp_err_t err = wifi_link_scan(aps, WIFI_SCAN_SHOW, &n, WIFI_SCAN_WAIT_MS);
+
+    if (err == ESP_ERR_INVALID_STATE) {
+        cmd_printf(s, "ERR wifi scan: the radio is off until a network is "
+                      "stored\r\n");
+        return;
+    }
+    if (err == ESP_ERR_TIMEOUT) {
+        cmd_printf(s, "ERR wifi scan: the radio is busy joining a network, try "
+                      "again shortly\r\n");
+        return;
+    }
+    if (err != ESP_OK) {
+        report(s, "wifi scan", err);
+        return;
+    }
+
+    if (n == 0) {
+        cmd_printf(s, ".. nothing heard\r\n");
+    }
+    for (size_t i = 0; i < n; i++) {
+        cmd_printf(s, "  %4d dBm  ch %-3u %-7s \"%s\"%s\r\n",
+                   aps[i].rssi, aps[i].channel, aps[i].security, aps[i].ssid,
+                   aps[i].stored ? "  stored" : "");
+    }
+    cmd_printf(s, "OK wifi scan %u access point(s)\r\n", (unsigned)n);
+}
+
+static void cmd_wifi(int argc, char **argv, const cmd_sink_t *s)
+{
+    if (argc == 1 || strcasecmp(argv[1], "list") == 0) {
+        wifi_list(s);
+        cmd_printf(s, "OK wifi\r\n");
+        return;
+    }
+    if (strcasecmp(argv[1], "add") == 0) {
+        if (argc < 3) {
+            cmd_printf(s, "ERR usage: wifi add <ssid> [password]\r\n");
+            return;
+        }
+        wifi_add(argc, argv, s);
+        return;
+    }
+    if (strcasecmp(argv[1], "forget") == 0) {
+        if (argc < 3) {
+            cmd_printf(s, "ERR usage: wifi forget <ssid|number from 'wifi "
+                          "list'>\r\n");
+            return;
+        }
+        wifi_forget(argc, argv, s);
+        return;
+    }
+    if (strcasecmp(argv[1], "clear") == 0) {
+        /* Over TCP this is the last thing the client will hear from us. */
+        cmd_printf(s, ".. forgetting every network, which leaves the one in "
+                      "use\r\n");
+        esp_err_t err = wifi_store_clear();
+        if (err == ESP_OK) {
+            wifi_link_networks_changed();
+        }
+        report(s, "wifi clear", err);
+        return;
+    }
+    if (strcasecmp(argv[1], "scan") == 0) {
+        wifi_scan(s);
+        return;
+    }
+    if (strcasecmp(argv[1], "reconnect") == 0) {
+        cmd_printf(s, ".. dropping the link and picking a network again\r\n");
+        wifi_link_reconnect();
+        cmd_printf(s, "OK wifi reconnect\r\n");
+        return;
+    }
+    cmd_printf(s, "ERR wifi: no '%s'. Try list, add, forget, clear, scan or "
+                  "reconnect\r\n", argv[1]);
 }
 
 static void cmd_demo(int argc, char **argv, const cmd_sink_t *s)
@@ -1125,6 +1326,7 @@ static const cmd_entry_t kCommands[] = {
     { "help",      1, cmd_help,      "help                       this list" },
     { "info",      1, cmd_info,      "info                       link and geometry" },
     { "net",       1, cmd_net,       "net                        wifi and tcp status" },
+    { "wifi",      1, cmd_wifi,      "wifi [list|add|forget|clear|scan|reconnect] [arg]  bare 'wifi' lists" },
     { "status",    1, cmd_status,    "status                     read everything" },
     { "read",      2, cmd_read,      "read <encoder|angle|error|pulses|en|protect>" },
     { "angle",     1, cmd_angle,     "angle                      shortcut for 'read angle'" },
@@ -1161,6 +1363,13 @@ static void cmd_help(int argc, char **argv, const cmd_sink_t *s)
     cmd_printf(s, "  dir <cw|ccw>   mottype <1.8|0.9>   protect <0|1>\r\n");
     cmd_printf(s, "  mplyer <0|1>   screenoff <0|1>\r\n");
     cmd_printf(s, "  kp|ki|kd|acc|maxt <n>   addr <0xE0-0xE9>   baud <rate>\r\n");
+    cmd_printf(s, "wifi networks (kept in flash, joined in the order listed):\r\n");
+    cmd_printf(s, "  wifi add <ssid> [password]   no password means an open "
+                  "network\r\n");
+    cmd_printf(s, "  wifi forget <ssid|number>   wifi clear   wifi scan   "
+                  "wifi reconnect\r\n");
+    cmd_printf(s, "  quote anything with spaces: wifi add \"my net\" "
+                  "\"my password\"\r\n");
     cmd_printf(s, "examples:\r\n");
     cmd_printf(s, "  enable 1 / move 90 / move -90 60 / run ccw 120 / stop\r\n");
     cmd_printf(s, "  goto is absolute mod 360 and takes the shortest way round,\r\n");

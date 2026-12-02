@@ -1,0 +1,25 @@
+# WiFi networks to bake into the firmware image.
+#
+# Copy this file to wifi_networks.conf (gitignored, so your passwords never
+# enter the repository) and list the networks the device should look for. One
+# per line, most preferred first:
+#
+#     ssid = password
+#
+# Notes:
+#   - Whitespace around the ssid and the password is stripped. Wrap either side
+#     in "double" or 'single' quotes to keep spaces, or to use a value that
+#     starts or ends with a quote character.
+#   - An empty password, or a line with no '=' at all, means an open network.
+#   - Lines starting with '#' or ';' are comments.
+#   - An SSID is at most 32 bytes, a WPA2 password 8 to 63.
+#   - At most 8 networks fit in the device's stored list.
+#
+# These are only a seed: the first boot of an image carrying them copies them
+# into the ESP32's flash, and from then on the flash copy is what the firmware
+# connects with. Networks added later with 'wifi add' on the console therefore
+# survive a reflash, and editing this file re-applies it. See 'wifi list'.
+
+workshop-2g = hunter2trustno1
+"Guest Network" = "the password has spaces"
+open-hotspot =

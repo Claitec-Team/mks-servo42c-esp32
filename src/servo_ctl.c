@@ -10,10 +10,14 @@
 
 static const char *TAG = "servoctl";
 
-#define CTL_LINE_MAX     128
+/* Long enough for the longest command there is: 'wifi add' with a 32-character
+ * ssid and a 63-character password, both quoted, plus room for escapes. */
+#define CTL_LINE_MAX     160
 #define CTL_QUEUE_NORMAL 8
 #define CTL_QUEUE_URGENT 4
-#define CTL_STACK        4096
+/* 'wifi add' on a board with no networks stored yet starts the WiFi driver from
+ * this task, which wants more room than the servo commands do. */
+#define CTL_STACK        6144
 #define CTL_PRIO         6      /* above the transports, so replies keep flowing */
 
 typedef struct {

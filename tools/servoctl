@@ -53,13 +53,15 @@ ESP_IMAGE_MAGIC = 0xE9       # first byte of any ESP32 firmware.bin
 RPM_NUMERATOR = 30000.0
 
 COMMANDS = [
-    "help", "info", "net", "status", "read", "angle", "enable", "disable", "stop",
+    "help", "info", "net", "wifi", "status", "read", "angle", "enable", "disable",
+    "stop",
     "move", "rev", "goto", "pulses", "run", "speedcode", "save", "zero",
     "protect",
     "set", "cal", "restore", "demo", "raw", "quit", "exit",
 ]
 READ_FIELDS = ["encoder", "angle", "error", "pulses", "en", "protect"]
 ZERO_SUBS = ["go", "here", "mode", "speed", "dir"]
+WIFI_SUBS = ["list", "add", "forget", "clear", "scan", "reconnect"]
 SET_PARAMS = [
     "current", "mstep", "mode", "dir", "mottype", "protect", "mplyer",
     "screenoff", "kp", "ki", "kd", "acc", "maxt", "addr", "baud",
@@ -244,6 +246,7 @@ def make_completer():
             head = words[0].lower()
             pool = {"read": READ_FIELDS,
                     "zero": ZERO_SUBS,
+                    "wifi": WIFI_SUBS,
                     "set": SET_PARAMS}.get(head, [])
             if len(words) > 2 or (len(words) == 2 and buffer.endswith(" ")):
                 pool = []                    # only the first argument

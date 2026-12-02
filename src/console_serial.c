@@ -19,7 +19,7 @@ static const char *TAG = "console";
  * contention; we install a driver here only to get a blocking read. */
 #define CONSOLE_UART      UART_NUM_0
 #define CONSOLE_RX_BUF    256
-#define CONSOLE_LINE_MAX  128
+#define CONSOLE_LINE_MAX  160     /* CTL_LINE_MAX in servo_ctl.c; 'wifi add' */
 #define CONSOLE_STACK     4096
 #define CONSOLE_PRIO      5
 

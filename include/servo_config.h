@@ -105,19 +105,35 @@
 /* WiFi remote control                                                 */
 /* ------------------------------------------------------------------ */
 /*
- * Credentials come from the environment at build time, so they are never
- * committed. platformio.ini maps them:
+ * The device keeps its own list of networks - up to eight, in preference order -
+ * in the ESP32's flash, and joins whichever one it can see. Add them from
+ * either console at any time:
  *
- *     export WIFI_CLAITEC_SSID='your-ssid'
- *     export WIFI_CLAITEC_PASS='your-password'
- *     pio run -t upload
+ *     wifi add <ssid> [password]      wifi list / wifi forget / wifi scan
  *
- * With either variable unset the macro below stays empty, the radio is never
- * started, and the firmware behaves exactly as it did without WiFi.
+ * To bake networks into the image as well, so that a freshly flashed board comes
+ * up on the network by itself, list them in wifi_networks.conf at the top of the
+ * tree (see wifi_networks.conf.example):
+ *
+ *     workshop-2g = hunter2trustno1
+ *
+ * That file is gitignored, so credentials are never committed, and
+ * scripts/wifi_credentials.py turns it into include/wifi_credentials.h before
+ * each build. The WIFI_CLAITEC_SSID / WIFI_CLAITEC_PASS environment variables
+ * still work too and contribute one more network.
+ *
+ * Networks compiled in this way are a seed: they are merged into the stored list
+ * the first time an image carrying them boots, and the stored list is what the
+ * firmware connects with. See include/wifi_store.h.
+ *
+ * With no networks at all - none stored, none compiled in - the radio is never
+ * started and the firmware behaves exactly as it did without WiFi, until a
+ * 'wifi add' on the serial console gives it something to look for.
  *
  * SECURITY: the command port is unauthenticated and unencrypted. Anyone who
  * can reach this port can drive the motor. Use it on a network you trust, and
- * do not forward the port through a router.
+ * do not forward the port through a router. Stored passwords are in plain text,
+ * as with any ESP32 WiFi provisioning.
  */
 /* Written by scripts/wifi_credentials.py before each build. Guarded so that an
  * editor or a checkout that has not been built yet still parses this header. */
@@ -127,12 +143,21 @@
 #endif
 #endif
 
-#ifndef SERVO_WIFI_SSID
-#define SERVO_WIFI_SSID      ""
+#ifndef SERVO_WIFI_NETWORK_COUNT
+#define SERVO_WIFI_NETWORK_COUNT  0
 #endif
-#ifndef SERVO_WIFI_PASSWORD
-#define SERVO_WIFI_PASSWORD  ""
+#ifndef SERVO_WIFI_NETWORKS
+#define SERVO_WIFI_NETWORKS
 #endif
+
+/*
+ * How often to sweep for one of the stored networks while the link is down, in
+ * seconds. Each sweep is one scan of every channel, so this is the cost of
+ * sitting out of range: shorter reconnects sooner and keeps the radio busier.
+ * Adding a network from the console starts a sweep immediately, whatever this
+ * is set to.
+ */
+#define SERVO_WIFI_RESCAN_SECONDS  15
 
 /* Advertised over DHCP, and answered over mDNS as SERVO_WIFI_HOSTNAME.local, so
  * you can use it instead of hunting for the IP. mDNS works without any help from

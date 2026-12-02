@@ -7,6 +7,7 @@ idf_component_register(
         "console_serial.c"
         "console_tcp.c"
         "wifi_link.c"
+        "wifi_store.c"
         "ota_update.c"
         "diag.c"
     INCLUDE_DIRS

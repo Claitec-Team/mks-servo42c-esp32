@@ -30,6 +30,7 @@
 #include "servo_config.h"
 #include "servo_ctl.h"
 #include "wifi_link.h"
+#include "wifi_store.h"
 
 static const char *TAG = "app";
 
@@ -96,6 +97,22 @@ static void confirm_ota_image(void)
     } else {
         ESP_LOGI(TAG, "running from '%s'", running->label);
     }
+}
+
+/*
+ * Everything that needs a network, started the moment there is one.
+ *
+ * Hung off the link rather than off startup because the list of WiFi networks is
+ * editable at runtime: on a board that has never been told about a network the
+ * radio is not even running at boot, and a 'wifi add' on the serial console has
+ * to be enough to get the remote console and OTA up without a reboot. Called
+ * once, on the first association.
+ */
+static void start_network_services(void)
+{
+    ESP_ERROR_CHECK_WITHOUT_ABORT(console_tcp_start(SERVO_TCP_PORT));
+    /* Firmware updates over the same WiFi link: servoctl <ip> --ota. */
+    ESP_ERROR_CHECK_WITHOUT_ABORT(ota_update_start(SERVO_OTA_PORT));
 }
 
 /* Confirms the link is alive before we accept commands. */
@@ -166,6 +183,10 @@ void app_main(void)
 
     log_reset_reason();
 
+    /* First, because it brings up NVS - which the WiFi driver needs too - and
+     * because the console's 'wifi' commands must not outrace it. */
+    ESP_ERROR_CHECK_WITHOUT_ABORT(wifi_store_init());
+
     const mks_config_t cfg = {
         .uart_num         = SERVO_UART_PORT,
         .tx_gpio          = SERVO_TX_GPIO,
@@ -218,13 +239,11 @@ void app_main(void)
     ESP_ERROR_CHECK(servo_ctl_start(&servo));
     ESP_ERROR_CHECK(console_serial_start());
 
-    /* Remote control, if servo_config.h has a network configured. The TCP
-     * listener retries until the stack is up, so ordering does not matter. */
-    if (wifi_link_start() == ESP_OK) {
-        ESP_ERROR_CHECK(console_tcp_start(SERVO_TCP_PORT));
-        /* Firmware updates over the same WiFi link: servoctl <ip> --ota. */
-        ESP_ERROR_CHECK(ota_update_start(SERVO_OTA_PORT));
-    }
+    /* Remote control. The stored network list decides whether the radio comes up
+     * at all; the console's 'wifi add' can start it later on a board that has
+     * never seen a network. */
+    wifi_link_on_first_up(start_network_services);
+    wifi_link_start();
 
     /* The console is up and the firmware is plainly running, so if we booted a
      * new OTA image on trial, make it permanent now (otherwise it rolls back). */

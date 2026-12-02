@@ -14,7 +14,8 @@ sdkconfig.diag
 sdkconfig.old
 compile_commands.json
 
-# WiFi credentials, generated from the environment on every build
+# WiFi networks baked into the image, and the header generated from them
+wifi_networks.conf
 include/wifi_credentials.h
 
 # Python bytecode cache from syntax-checking tools/servoctl

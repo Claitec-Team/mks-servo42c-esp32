@@ -17,7 +17,7 @@
 static const char *TAG = "tcp";
 
 #define TCP_MAX_CLIENTS   4
-#define TCP_LINE_MAX      128
+#define TCP_LINE_MAX      160     /* CTL_LINE_MAX in servo_ctl.c; 'wifi add' */
 #define TCP_RECV_CHUNK    64
 #define TCP_CLIENT_STACK  4096
 #define TCP_CLIENT_PRIO   4
