@@ -138,7 +138,7 @@
  * you can use it instead of hunting for the IP. mDNS works without any help from
  * the router; resolving .local needs avahi / nss-mdns (Linux), Bonjour (macOS)
  * or Windows 10+, on the same LAN - multicast does not cross a routed VPN. */
-#define SERVO_WIFI_HOSTNAME  "servoctl-esp32"
+#define SERVO_WIFI_HOSTNAME  "mks-servo42c"
 
 /*
  * Transmit power cap, in quarter-dBm: 8 = 2 dBm, 52 = 13 dBm, 84 = 20 dBm.
