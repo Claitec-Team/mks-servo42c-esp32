@@ -1230,20 +1230,73 @@ void servo_cmd_dispatch(int argc, char **argv, const cmd_sink_t *sink)
     cmd_printf(sink, "ERR unknown command '%s', try 'help'\r\n", argv[0]);
 }
 
+/*
+ * Splits `line` into arguments in place, honouring quotes, and returns how many
+ * there are. A '#' where an argument would start comments out the rest.
+ *
+ * Quoting exists for WiFi credentials, which are the only arguments here that
+ * are free text rather than numbers and keywords:
+ *
+ *     wifi add "my network" 'pa ss word'
+ *
+ * Inside "double" quotes a backslash escapes the next character; 'single' quotes
+ * are literal all the way to the closing quote. Quotes may open and close in the
+ * middle of an argument, so p"a s"s is one argument, 'pa ss'. An unclosed quote
+ * runs to the end of the line rather than being an error, which is the friendly
+ * reading of a password that happens to contain a quote character.
+ *
+ * Unquoting only ever shortens what it copies, so the result is written over the
+ * original as it goes.
+ */
+static int tokenise(char *line, char **argv, int max_args)
+{
+    char       *out = line;
+    const char *in = line;
+    int         argc = 0;
+
+    while (argc < max_args) {
+        while (*in == ' ' || *in == '\t') {
+            in++;
+        }
+        if (*in == '\0' || *in == '#') {
+            break;
+        }
+
+        argv[argc++] = out;
+        while (*in != '\0' && *in != ' ' && *in != '\t') {
+            if (*in == '"') {
+                for (in++; *in != '\0' && *in != '"'; in++) {
+                    if (*in == '\\' && in[1] != '\0') {
+                        in++;
+                    }
+                    *out++ = *in;
+                }
+            } else if (*in == '\'') {
+                for (in++; *in != '\0' && *in != '\''; in++) {
+                    *out++ = *in;
+                }
+            } else {
+                *out++ = *in;
+            }
+            if (*in != '\0') {
+                in++;                /* the quote that closed, or a plain byte */
+            }
+        }
+        /* Step over the separator before the terminator lands on top of it: for
+         * an argument with no quotes in it, `out` is exactly where `in` is. */
+        if (*in != '\0') {
+            in++;
+        }
+        *out++ = '\0';
+    }
+    return argc;
+}
+
 void servo_cmd_execute_line(char *line, const cmd_sink_t *sink)
 {
     char *argv[CMD_MAX_ARGS];
-    int argc = 0;
+    const int argc = tokenise(line, argv, CMD_MAX_ARGS);
 
-    char *save = NULL;
-    for (char *tok = strtok_r(line, " \t", &save);
-         tok != NULL && argc < CMD_MAX_ARGS;
-         tok = strtok_r(NULL, " \t", &save)) {
-        if (tok[0] == '#') {         /* rest of the line is a comment */
-            break;
-        }
-        argv[argc++] = tok;
-    }
     if (argc == 0) {
         return;
     }

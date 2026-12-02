@@ -110,7 +110,8 @@ parse them.
 
 Numbers accept hex (`set kp 0x120`) as well as decimal. Negative degrees or
 revolutions run counter-clockwise. `#` starts a comment, so command scripts can
-be pasted in.
+be pasted in. Arguments split on whitespace unless quoted — `"like this"` or
+`'like this'` — which only matters for WiFi credentials.
 
 The `set` commands write the servo's EEPROM — use them for commissioning, not in
 a loop. `set addr` and `set baud` also re-point this side of the link so the
