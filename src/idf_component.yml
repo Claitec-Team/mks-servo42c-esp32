@@ -1,0 +1,5 @@
+# IDF Component Manager dependencies, fetched into managed_components/ on the
+# first build (gitignored); dependencies.lock pins the resolved versions.
+# mDNS left ESP-IDF core in 5.0 and lives in the component registry since.
+dependencies:
+  espressif/mdns: "^1.8.0"

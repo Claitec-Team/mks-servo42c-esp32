@@ -9,6 +9,7 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "mdns.h"
 #include "nvs_flash.h"
 
 #include "servo_config.h"
@@ -63,6 +64,23 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
     }
 }
 
+/* Answers SERVO_WIFI_HOSTNAME.local on whichever network the station joins. The
+ * responder follows the interface through disconnects and reconnects by itself,
+ * so this runs once, with the driver. A failure costs only the name: the link
+ * and the consoles work without it. */
+static void start_mdns(void)
+{
+    esp_err_t err = mdns_init();
+    if (err == ESP_OK) {
+        err = mdns_hostname_set(SERVO_WIFI_HOSTNAME);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "mDNS unavailable: %s", esp_err_to_name(err));
+        return;
+    }
+    ESP_LOGI(TAG, "mDNS: answering as %s.local", SERVO_WIFI_HOSTNAME);
+}
+
 esp_err_t wifi_link_start(void)
 {
     if (SERVO_WIFI_SSID[0] == '\0') {
@@ -89,6 +107,7 @@ esp_err_t wifi_link_start(void)
         return ESP_FAIL;
     }
     esp_netif_set_hostname(netif, SERVO_WIFI_HOSTNAME);
+    start_mdns();
 
     const wifi_init_config_t init_cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init_cfg));

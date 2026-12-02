@@ -21,4 +21,5 @@ idf_component_register(
         nvs_flash
         lwip
         app_update
+        mdns            # espressif/mdns, from idf_component.yml
 )

@@ -379,18 +379,21 @@ pio run -t upload && pio device monitor
 radio is never started, and the firmware behaves exactly as it does without
 WiFi — so an unconfigured checkout still builds and runs.
 
-Find the address from the serial console, then connect:
+The board answers to `servoctl-esp32.local` over mDNS, so on the same LAN as the
+board you can connect by name. mDNS is multicast and does not cross a routed
+VPN; from there, ask a host on the LAN (`ssh lanhost getent hosts
+servoctl-esp32.local`) or find the address from the serial console:
 
 ```
 servo> net
 wifi      "your-ssid", connected
-address   192.168.1.57 (hostname mks-servo42c)
+address   192.168.1.57 (hostname servoctl-esp32)
 tcp       port 3333, 0 client(s)
 OK net
 ```
 
 ```sh
-$ nc 192.168.1.57 3333          # or: nc mks-servo42c 3333
+$ nc 192.168.1.57 3333          # or: nc servoctl-esp32.local 3333
 MKS SERVO42C. One command per line, 'help' for a list.
 enable 1
 OK enable
@@ -423,7 +426,7 @@ client for interactive use. Python 3 only, no dependencies:
 
 ```sh
 tools/servoctl 192.168.1.57          # port defaults to 3333
-tools/servoctl mks-servo42c 3333     # or spell it out, like nc
+tools/servoctl servoctl-esp32.local 3333   # or spell it out, like nc
 ```
 
 ```
